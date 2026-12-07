@@ -361,9 +361,7 @@ function appendSubmission_(data) {
 
 function doPost(e) {
   try {
-    const params = (e && e.parameter) || {};
-    const postData = (e && e.postData) || {};
-    const raw = params.payload || postData.contents || '{}';
+    const raw = (e.parameter && e.parameter.payload) || (e.postData && e.postData.contents) || '{}';
     const data = JSON.parse(raw);
     appendSubmission_(data);
     return ContentService.createTextOutput(JSON.stringify({ status: 'ok' }))
@@ -375,10 +373,9 @@ function doPost(e) {
 }
 
 function doGet(e) {
-  const params = (e && e.parameter) || {};
   try {
-    if (params.action === 'submit' && params.payload) {
-      appendSubmission_(JSON.parse(params.payload));
+    if (e.parameter && e.parameter.action === 'submit' && e.parameter.payload) {
+      appendSubmission_(JSON.parse(e.parameter.payload));
     }
     const sheet = getTargetSheet_();
     const rows = sheet.getDataRange().getValues();
@@ -390,16 +387,18 @@ function doGet(e) {
       }
     }
     const output = JSON.stringify({ status: 'ok', submissions: items });
-    if (params.callback) {
-      return ContentService.createTextOutput(params.callback + '(' + output + ');')
+    const cb = e.parameter && e.parameter.callback;
+    if (cb) {
+      return ContentService.createTextOutput(cb + '(' + output + ');')
         .setMimeType(ContentService.MimeType.JAVASCRIPT);
     }
     return ContentService.createTextOutput(output)
       .setMimeType(ContentService.MimeType.JSON);
   } catch (err) {
     const errOut = JSON.stringify({ status: 'error', message: String(err) });
-    if (params.callback) {
-      return ContentService.createTextOutput(params.callback + '(' + errOut + ');')
+    const cb = e.parameter && e.parameter.callback;
+    if (cb) {
+      return ContentService.createTextOutput(cb + '(' + errOut + ');')
         .setMimeType(ContentService.MimeType.JAVASCRIPT);
     }
     return ContentService.createTextOutput(errOut)
@@ -466,6 +465,7 @@ function doGet(e) {
     function getAppsScriptUrl() {
       try {
         const saved = localStorage.getItem("meq_apps_script_url");
+        // Ignore outdated deployment URLs and always prefer the current deployment ID
         if (saved && (saved.includes("AKfycbzK5e-") || saved.includes("AKfycbz72fHCT5"))) {
           localStorage.removeItem("meq_apps_script_url");
           return DEFAULT_APPS_SCRIPT_URL;
@@ -528,6 +528,7 @@ function doGet(e) {
       syncDot.className = "w-2 h-2 rounded-full bg-amber-400 inline-block animate-pulse";
       syncText.textContent = "กำลังดึงข้อมูลคำตอบทั้งหมดจาก Google Sheet กลาง...";
 
+      // 1) Primary: JSONP GET to Google Apps Script (bypasses CORS & 302 redirect across all devices)
       try {
         const jsonpData = await callAppsScriptJsonp({});
         if (jsonpData && jsonpData.status === "ok" && Array.isArray(jsonpData.submissions)) {
@@ -545,6 +546,7 @@ function doGet(e) {
         console.warn("JSONP read fallback:", err);
       }
 
+      // 2) Fallback: Read public Google Sheet via gviz JSON endpoint
       try {
         const gvizUrl = "https://docs.google.com/spreadsheets/d/" + GOOGLE_SHEET_ID + "/gviz/tq?tqx=out:json&t=" + Date.now();
         const gRes = await fetch(gvizUrl);
@@ -576,6 +578,7 @@ function doGet(e) {
         console.warn("GViz read fallback:", err);
       }
 
+      // 3) If unable to reach sheet, keep existing state and show clear instruction
       syncDot.className = "w-2 h-2 rounded-full bg-rose-400 inline-block";
       syncText.textContent = "เชื่อมต่อ Google Sheet ไม่สำเร็จ — กรุณาตรวจสอบว่า Deploy Apps Script ตั้งค่า Who has access = Anyone";
       updateBoardUI();
@@ -597,7 +600,7 @@ function doGet(e) {
 
       const beforeCount = allSubmissions.length;
 
-      // 1) Hidden Form POST into hidden iframe (supports unlimited essay length & bypasses CORS)
+      // 1) Primary: Hidden Form POST into hidden iframe (supports unlimited essay length & bypasses CORS)
       try {
         await new Promise((resolve) => {
           const iframeName = "gs_hidden_frame_" + Date.now();
@@ -645,7 +648,7 @@ function doGet(e) {
         return true;
       }
 
-      // 3) Fallback: JSONP GET submit
+      // 3) Fallback: JSONP GET submit (for short payloads if iframe POST was blocked)
       try {
         const res = await callAppsScriptJsonp({
           action: "submit",
@@ -1277,71 +1280,89 @@ function doGet(e) {
       const blocks = [];
 
       if (currentBoardFilter === "all" || currentBoardFilter === "meq1_1") {
+        let realIdx = 0;
         blocks.push(renderQuestionGroupCard(
           "MEQ ข้อที่ 1.1 — การตรวจร่างกายหรือทดสอบเพิ่มเติมเพื่อวินิจฉัยสาเหตุของ falling (5 อย่าง)",
-          allSubmissions.map((sub, idx) => {
+          allSubmissions.map((sub) => {
+            const sample = isSampleSubmission(sub);
+            if (!sample) realIdx++;
             const items = (sub.meq1_1 || []).filter(Boolean);
-            return renderAnonymousAnswerBox(idx + 1, sub.submittedTimeText,
+            return renderAnonymousAnswerBox(realIdx, sub.submittedTimeText,
               items.length
                 ? `<ol class="list-decimal list-inside space-y-1">${items.map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ol>`
-                : `<span class="text-slate-400 italic">ไม่ได้กรอกคำตอบ</span>`
+                : `<span class="text-slate-400 italic">ไม่ได้กรอกคำตอบ</span>`,
+              sample
             );
           }).join("")
         ));
       }
 
       if (currentBoardFilter === "all" || currentBoardFilter === "meq1_2") {
+        let realIdx = 0;
         blocks.push(renderQuestionGroupCard(
           "MEQ ข้อที่ 1.2 — ยาที่เลือกทำ Deprescribing (3 ชนิด)",
-          allSubmissions.map((sub, idx) => {
+          allSubmissions.map((sub) => {
+            const sample = isSampleSubmission(sub);
+            if (!sample) realIdx++;
             const items = (sub.meq1_2 || []).filter(Boolean);
-            return renderAnonymousAnswerBox(idx + 1, sub.submittedTimeText,
+            return renderAnonymousAnswerBox(realIdx, sub.submittedTimeText,
               items.length
                 ? `<ol class="list-decimal list-inside space-y-1">${items.map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ol>`
-                : `<span class="text-slate-400 italic">ไม่ได้กรอกคำตอบ</span>`
+                : `<span class="text-slate-400 italic">ไม่ได้กรอกคำตอบ</span>`,
+              sample
             );
           }).join("")
         ));
       }
 
       if (currentBoardFilter === "all" || currentBoardFilter === "meq2_1") {
+        let realIdx = 0;
         blocks.push(renderQuestionGroupCard(
           "MEQ ข้อที่ 2.1 — Problem List ครอบคลุม Bio-Psycho-Social-Function (5 ข้อ)",
-          allSubmissions.map((sub, idx) => {
+          allSubmissions.map((sub) => {
+            const sample = isSampleSubmission(sub);
+            if (!sample) realIdx++;
             const items = (sub.meq2_1 || []).filter(Boolean);
-            return renderAnonymousAnswerBox(idx + 1, sub.submittedTimeText,
+            return renderAnonymousAnswerBox(realIdx, sub.submittedTimeText,
               items.length
                 ? `<ol class="list-decimal list-inside space-y-1">${items.map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ol>`
-                : `<span class="text-slate-400 italic">ไม่ได้กรอกคำตอบ</span>`
+                : `<span class="text-slate-400 italic">ไม่ได้กรอกคำตอบ</span>`,
+              sample
             );
           }).join("")
         ));
       }
 
       if (currentBoardFilter === "all" || currentBoardFilter === "meq2_2") {
+        let realIdx = 0;
         blocks.push(renderQuestionGroupCard(
           "MEQ ข้อที่ 2.2 — การวินิจฉัยหลัก (1 ข้อ) และ Differential Diagnosis (3 ข้อ)",
-          allSubmissions.map((sub, idx) => {
+          allSubmissions.map((sub) => {
+            const sample = isSampleSubmission(sub);
+            if (!sample) realIdx++;
             const dx = sub.meq2_2_dx ? escapeHtml(sub.meq2_2_dx) : `<span class="text-slate-400 italic">ไม่ระบุ</span>`;
             const ddx = (sub.meq2_2_ddx || []).filter(Boolean);
-            return renderAnonymousAnswerBox(idx + 1, sub.submittedTimeText, `
+            return renderAnonymousAnswerBox(realIdx, sub.submittedTimeText, `
               <div class="space-y-1.5">
                 <div><span class="font-bold text-teal-800">Primary Diagnosis:</span> ${dx}</div>
                 <div><span class="font-bold text-slate-700">Differential Diagnosis:</span>
                   ${ddx.length ? `<ul class="list-disc list-inside pl-2 mt-0.5">${ddx.map((d) => `<li>${escapeHtml(d)}</li>`).join("")}</ul>` : `<span class="text-slate-400 italic">ไม่ระบุ</span>`}
                 </div>
               </div>
-            `);
+            `, sample);
           }).join("")
         ));
       }
 
       if (currentBoardFilter === "all" || currentBoardFilter === "meq3") {
+        let realIdx = 0;
         blocks.push(renderQuestionGroupCard(
           "MEQ ข้อที่ 3 — แผนการป้องกัน Fall Recurrence (Individual / Family / Community)",
-          allSubmissions.map((sub, idx) => {
+          allSubmissions.map((sub) => {
+            const sample = isSampleSubmission(sub);
+            if (!sample) realIdx++;
             const m = sub.meq3 || {};
-            return renderAnonymousAnswerBox(idx + 1, sub.submittedTimeText, `
+            return renderAnonymousAnswerBox(realIdx, sub.submittedTimeText, `
               <div class="overflow-x-auto">
                 <table class="w-full min-w-[540px] border-collapse text-xs">
                   <thead>
@@ -1374,28 +1395,38 @@ function doGet(e) {
                   </tbody>
                 </table>
               </div>
-            `);
+            `, sample);
           }).join("")
         ));
       }
 
       if (currentBoardFilter === "all" || currentBoardFilter === "crq") {
+        let realIdx = 0;
         blocks.push(renderQuestionGroupCard(
           "CRQ ข้อ 1–3 — ผู้ป่วยวัยรุ่นชาย 17 ปี สงสัย Monkeypox",
-          allSubmissions.map((sub, idx) => {
+          allSubmissions.map((sub) => {
+            const sample = isSampleSubmission(sub);
+            if (!sample) realIdx++;
             const c2 = (sub.crq2 || []).filter(Boolean);
-            return renderAnonymousAnswerBox(idx + 1, sub.submittedTimeText, `
+            return renderAnonymousAnswerBox(realIdx, sub.submittedTimeText, `
               <div class="space-y-2">
                 <div><strong>1. การตรวจยืนยัน Monkeypox:</strong> ${escapeHtml(sub.crq1 || "-")}</div>
                 <div><strong>2. ตรวจทางห้องปฏิบัติการหาโรคร่วม 3 อย่าง:</strong> ${c2.length ? c2.map(escapeHtml).join(", ") : "-"}</div>
                 <div><strong>3. คำแนะนำ Home Isolation และการป้องกันแพร่กระจาย:</strong><br/><span class="whitespace-pre-line text-slate-700">${escapeHtml(sub.crq3 || "-")}</span></div>
               </div>
-            `);
+            `, sample);
           }).join("")
         ));
       }
 
       container.innerHTML = blocks.join("");
+    }
+
+    function isSampleSubmission(sub) {
+      if (!sub) return false;
+      if (sub.isSample === true) return true;
+      const firstMeq = (sub.meq1_1 && sub.meq1_1[0]) || "";
+      return firstMeq.includes("Orthostatic blood pressure (วัดความดันโลหิตท่านอนและท่ายืน 1 และ 3 นาที)");
     }
 
     function renderQuestionGroupCard(title, innerHtml) {
@@ -1411,14 +1442,19 @@ function doGet(e) {
       `;
     }
 
-    function renderAnonymousAnswerBox(respondentNumber, timeText, bodyHtml) {
+    function renderAnonymousAnswerBox(respondentNumber, timeText, bodyHtml, isSample = false) {
+      const boxClass = isSample
+        ? "rounded-xl bg-amber-50/70 border border-amber-300 p-4 space-y-2"
+        : "rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-2";
+      const badgeHtml = isSample
+        ? `<span class="px-2.5 py-0.5 rounded-full bg-amber-200 text-amber-950 font-bold">📖 ตัวอย่างคำตอบ</span>`
+        : `<span class="px-2.5 py-0.5 rounded-full bg-teal-100 text-teal-900 font-bold">ผู้เข้าสอบ #${respondentNumber} (ไม่ระบุตัวตน)</span>`;
+
       return `
-        <div class="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-2">
+        <div class="${boxClass}">
           <div class="flex items-center justify-between text-xs">
-            <span class="px-2.5 py-0.5 rounded-full bg-teal-100 text-teal-900 font-bold">
-              ผู้เข้าสอบ #${respondentNumber} (ไม่ระบุตัวตน)
-            </span>
-            <span class="text-slate-400">ส่งเมื่อ ${escapeHtml(timeText || "-")}</span>
+            ${badgeHtml}
+            <span class="text-slate-400">${isSample ? "แนวทางการตอบ" : "ส่งเมื่อ " + escapeHtml(timeText || "-")}</span>
           </div>
           <div class="text-sm text-slate-800 leading-relaxed">
             ${bodyHtml}
@@ -1429,6 +1465,7 @@ function doGet(e) {
 
     async function loadSampleResponses() {
       await saveSubmissionToGoogleSheet({
+        isSample: true,
         meq1_1: [
           "Orthostatic blood pressure (วัดความดันโลหิตท่านอนและท่ายืน 1 และ 3 นาที)",
           "Timed Up and Go test (TUG) และประเมิน Gait & Balance",
@@ -1537,7 +1574,7 @@ function doGet(e) {
         }
       } catch (err) {
         resEl.className = "text-xs mt-1.5 font-bold text-rose-600";
-        resEl.textContent = "❌ ไม่สามารถเชื่อมต่อได้ (ตรวจสอบว่า Deploy เป็น 'ทุกคน / Anyone')";
+        resEl.textContent = "❌ ไม่สามารถเชื่อมต่อได้ (หากเปิดจากกรอบ Preview ให้ดาวน์โหลดไฟล์ไปเปิดในแท็บเบราว์เซอร์โดยตรง หรือตรวจสอบว่า Deploy เป็น 'ทุกคน / Anyone')";
       } finally {
         btn.disabled = false;
       }
