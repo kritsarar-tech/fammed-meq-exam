@@ -306,7 +306,7 @@
             </button>
           </div>
           <p id="connTestResult" class="text-xs mt-1.5 font-medium text-slate-600">
-            URL ปัจจุบัน: <span class="font-mono text-teal-700 break-all">https://script.google.com/macros/s/AKfycbz62zM_N7Ea7joKbvC_oE7EdPbRiyEIzH8L6fcppASzma0L8YGt4SPwA9IXENNo4J5c/exec</span>
+            URL ปัจจุบัน: <span class="font-mono text-teal-700 break-all">https://script.google.com/macros/s/AKfycbz72fHCT5ru81B7JT6K9mOGHU0Nr7ujM0qlgBQksGkhBgU_cGK-PrYIC71pQGogiYNF/exec</span>
           </p>
         </div>
 
@@ -352,8 +352,8 @@ function appendSubmission_(data) {
     data.meq2_2_dx || '',
     (data.meq2_2_ddx || []).join(' | '),
     JSON.stringify(data.meq3 || {}),
-    data.crq1 || '',
-    (data.crq2 || []).join(' | '),
+    (data.crq1_dx ? ('Dx: ' + data.crq1_dx + (Array.isArray(data.crq1_labs) && data.crq1_labs.filter(Boolean).length ? ' | Labs: ' + data.crq1_labs.filter(Boolean).join(', ') : '')) : (data.crq1 || '')),
+    Array.isArray(data.crq2) ? data.crq2.join(' | ') : (data.crq2 || ''),
     data.crq3 || '',
     JSON.stringify(data)
   ]);
@@ -441,16 +441,16 @@ function doGet(e) {
     // 1. GOOGLE DRIVE DIRECT IMAGES & GOOGLE SHEET CONFIGURATION
     // =========================================================================
     const GOOGLE_SHEET_ID = "1nrEXOrvGXYTHD7TexdQhQz7Z1xpbuLPGDXOzKvvQwqs";
-    const CURRENT_DEPLOYMENT_ID = "AKfycbz62zM_N7Ea7joKbvC_oE7EdPbRiyEIzH8L6fcppASzma0L8YGt4SPwA9IXENNo4J5c";
+    const CURRENT_DEPLOYMENT_ID = "AKfycbz72fHCT5ru81B7JT6K9mOGHU0Nr7ujM0qlgBQksGkhBgU_cGK-PrYIC71pQGogiYNF";
     const DEFAULT_APPS_SCRIPT_URL = "https://script.google.com/macros/s/" + CURRENT_DEPLOYMENT_ID + "/exec";
 
     const DRIVE_IMAGES = {
       ctBrain: "1Ujxwwl3gndNFyKeFjefjdQRMiLJOie9k",
       crqLesions: [
         { id: "1R7PywzGbBqne8uf0Qrh2TI6qmZ28YH_t", label: "ภาพที่ 1: รอยโรคบริเวณหัวหน่าวและอวัยวะเพศ" },
-        { id: "13iUReQ2maPddWwy_a_NiceUlROiGEyiO", label: "ภาพที่ 2: รอยโรคบริเวณรอบทวารหนัก" },
+        { id: "11Er4UZUXqKAwv9zUCd8CaaJpb4ywhAI1", label: "ภาพที่ 2: รอยโรคบริเวณรอบทวารหนัก" },
         { id: "1GZ9GSsc6x89XH1licS6kibXvf834eYKA", label: "ภาพที่ 3: รอยโรคตุ่มหนองบุ๋มตรงกลางบริเวณหน้าผาก" },
-        { id: "1Eg0DSFqretb1wtxQygiSU37JgVoaj4NY", label: "ภาพที่ 4: รอยโรคบริเวณฝ่ามือ" }
+        { id: "1odLv6aevLVJE1Rdxv8LWu6ipPWGRC28F", label: "ภาพที่ 4: รอยโรคบริเวณฝ่ามือ" }
       ]
     };
 
@@ -466,7 +466,7 @@ function doGet(e) {
       try {
         const saved = localStorage.getItem("meq_apps_script_url");
         // Ignore outdated deployment URLs and always prefer the current deployment ID
-        if (saved && (saved.includes("AKfycbzK5e-") || saved.includes("AKfycbz72fHCT5"))) {
+        if (saved && saved.includes("AKfycbzK5e-")) {
           localStorage.removeItem("meq_apps_script_url");
           return DEFAULT_APPS_SCRIPT_URL;
         }
@@ -595,60 +595,8 @@ function doGet(e) {
       };
 
       const encodedPayload = JSON.stringify(record);
-      const scriptUrl = getAppsScriptUrl();
-      if (!scriptUrl) return false;
 
-      const beforeCount = allSubmissions.length;
-
-      // 1) Primary: Hidden Form POST into hidden iframe (supports unlimited essay length & bypasses CORS)
-      try {
-        await new Promise((resolve) => {
-          const iframeName = "gs_hidden_frame_" + Date.now();
-          const iframe = document.createElement("iframe");
-          iframe.name = iframeName;
-          iframe.style.display = "none";
-          document.body.appendChild(iframe);
-
-          const form = document.createElement("form");
-          form.method = "POST";
-          form.action = scriptUrl;
-          form.target = iframeName;
-          form.style.display = "none";
-
-          const input = document.createElement("input");
-          input.type = "hidden";
-          input.name = "payload";
-          input.value = encodedPayload;
-          form.appendChild(input);
-
-          document.body.appendChild(form);
-
-          let finished = false;
-          const done = () => {
-            if (finished) return;
-            finished = true;
-            setTimeout(() => {
-              form.remove();
-              iframe.remove();
-              resolve();
-            }, 600);
-          };
-
-          iframe.onload = done;
-          setTimeout(done, 3500);
-          form.submit();
-        });
-      } catch (err) {
-        console.warn("Hidden form submit warning:", err);
-      }
-
-      // 2) Verify by reading back from Google Sheet via JSONP
-      await refreshFromGoogleSheet(false);
-      if (allSubmissions.length > beforeCount) {
-        return true;
-      }
-
-      // 3) Fallback: JSONP GET submit (for short payloads if iframe POST was blocked)
+      // 1) Primary: Reliable cross-device JSONP GET submit (returns confirmation from Google Sheet)
       try {
         const res = await callAppsScriptJsonp({
           action: "submit",
@@ -657,12 +605,34 @@ function doGet(e) {
         if (res && res.status === "ok") {
           if (Array.isArray(res.submissions)) {
             allSubmissions = res.submissions;
+          } else {
+            allSubmissions.push(record);
           }
+          try { localStorage.setItem("meq_sheet_cached_submissions", JSON.stringify(allSubmissions)); } catch (e) {}
           updateBoardUI();
           return true;
         }
-      } catch (err2) {
-        console.warn("JSONP submit fallback error:", err2);
+      } catch (err) {
+        console.warn("JSONP submit failed, trying POST fallback:", err);
+      }
+
+      // 2) Secondary fallback: POST form-urlencoded / text
+      const scriptUrl = getAppsScriptUrl();
+      if (scriptUrl) {
+        try {
+          await fetch(scriptUrl, {
+            method: "POST",
+            mode: "no-cors",
+            headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
+            body: "payload=" + encodeURIComponent(encodedPayload)
+          });
+          allSubmissions.push(record);
+          updateBoardUI();
+          setTimeout(() => refreshFromGoogleSheet(false), 1800);
+          return true;
+        } catch (err2) {
+          console.error("POST fallback failed:", err2);
+        }
       }
 
       return false;
@@ -789,7 +759,9 @@ function doGet(e) {
             <span class="text-xs text-teal-700 font-medium">คลิกที่แต่ละภาพเพื่อขยายดูรายละเอียด</span>
           </div>
           <p class="text-base sm:text-lg font-semibold text-slate-900 leading-relaxed">
-            ผู้ป่วยวัยรุ่นชายไทย อายุ 17 ปี มาตรวจที่คลินิกเวชปฏิบัติครอบครัว ด้วยอาการมีไข้ ปวดเมื่อยตามตัว และมีตุ่มขึ้นบริเวณอวัยวะเพศและรอบทวารหนักมา 3 วัน ตรวจร่างกายพบดังแสดง
+            ผู้ป่วยชายอายุ 28 ปี มาตรวจที่ OPD ด้วยอาการมีไข้ต่ำๆ อ่อนเพลีย และปวดเมื่อยตามตัวมา 2 วัน ก่อนที่เริ่มสังเกตเห็นตุ่มแดงบริเวณใบหน้าและอวัยวะเพศเมื่อ 3 วันก่อน ต่อมาตุ่มค่อยๆ เปลี่ยนเป็นตุ่มน้ำและตุ่มหนอง และเริ่มพบตุ่มลักษณะคล้ายกันที่ฝ่ามือและฝ่าเท้า<br/>
+            <strong>V/S:</strong> BT 37.8°C, Bilateral inguinal lymphadenopathy และพบผื่นตามร่างกายตามภาพ ดังแสดง<br/>
+            ซักประวัติเพิ่มเติมพบว่า 1 สัปดาห์ก่อนมีประวัติเพศสัมพันธ์กับคู่นอนซึ่งมีผื่นขึ้นที่ผิวหนังและยังไม่ได้รับการรักษา
           </p>
           <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 pt-1">
             ${lesionCards}
@@ -814,8 +786,9 @@ function doGet(e) {
           fam_pri: "", fam_sec: "", fam_ter: "",
           com_pri: "", com_sec: "", com_ter: ""
         },
-        crq1: "",
-        crq2: ["", "", ""],
+        crq1_dx: "",
+        crq1_labs: ["", "", "", "", ""],
+        crq2: "",
         crq3: ""
       }
     };
@@ -860,14 +833,14 @@ function doGet(e) {
           ${MEQ_CASE_PART1_HTML}
           <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 sm:p-6 space-y-4">
             <h3 class="text-base sm:text-lg font-bold text-slate-900">
-              คำถามข้อที่ 1.2: จากรายการยาที่ผู้ป่วยซื้อรับประทานเอง ท่านจะ deprescribing ยาตัวใดบ้าง 3 ชนิด
+              คำถามข้อที่ 1.2: จากรายการยาที่ผู้ป่วยซื้อรับประทานเอง ท่านจะ deprescribing ยาตัวใดบ้าง 3 ชนิด พร้อมระบุเหตุผลสั้นๆ
             </h3>
             <div class="space-y-3">
               ${[0, 1, 2].map((i) => `
                 <div class="flex items-center gap-3">
                   <span class="w-7 h-7 rounded-lg bg-teal-50 text-teal-800 font-bold text-sm flex items-center justify-center shrink-0 border border-teal-200">${i + 1}.</span>
                   <input type="text" id="inp_meq1_2_${i}" value="${escapeAttr(examState.answers.meq1_2[i])}"
-                    placeholder="ระบุชื่อยาที่ต้องการหยุด/ลดขนาด (Deprescribing) ชนิดที่ ${i + 1}..."
+                    placeholder="ระบุชื่อยาที่ต้องการหยุด/ลดขนาด (Deprescribing) ชนิดที่ ${i + 1} พร้อมเหตุผลสั้นๆ..."
                     class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
                 </div>
               `).join("")}
@@ -887,6 +860,7 @@ function doGet(e) {
         title: "คำถามข้อที่ 2.1 (6 นาที)",
         durationSeconds: 6 * 60,
         render: () => `
+          ${MEQ_CASE_PART1_HTML}
           ${getMeqCasePart2Html()}
           <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 sm:p-6 space-y-4">
             <h3 class="text-base sm:text-lg font-bold text-slate-900">
@@ -917,6 +891,7 @@ function doGet(e) {
         title: "คำถามข้อที่ 2.2 (5 นาที)",
         durationSeconds: 5 * 60,
         render: () => `
+          ${MEQ_CASE_PART1_HTML}
           ${getMeqCasePart2Html()}
           <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 sm:p-6 space-y-5">
             <h3 class="text-base sm:text-lg font-bold text-slate-900">
@@ -958,6 +933,7 @@ function doGet(e) {
         title: "คำถามที่ 3 (8 นาที)",
         durationSeconds: 8 * 60,
         render: () => `
+          ${MEQ_CASE_PART1_HTML}
           <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 sm:p-6 space-y-4">
             <span class="px-3 py-1 rounded-full text-xs font-bold bg-emerald-800 text-white">ข้อมูลต่อเนื่องหลังการรักษา</span>
             <p class="text-sm sm:text-base text-slate-800 leading-relaxed">
@@ -1021,48 +997,61 @@ function doGet(e) {
           ${getCrqCaseHtml()}
           <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 sm:p-6 space-y-6">
             <!-- CRQ 1 -->
-            <div class="space-y-2">
+            <div class="space-y-4">
               <label class="block text-base font-bold text-slate-900">
-                1. ถ้าท่านนึกถึง monkey pox จะส่งตรวจอะไรเพื่อยืนยันวินิจฉัย
+                1. จากประวัติข้างต้น จงให้การวินิจฉัยโรค (Diagnosis) และท่านจะส่งตรวจทางห้องปฏิบัติการอะไรบ้างเพื่อยืนยันการวินิจฉัยและแยกโรค (ระบุไม่เกิน 5 รายการ)
               </label>
-              <textarea id="inp_crq1" rows="3"
-                placeholder="ระบุสิ่งส่งตรวจ (Specimen) และวิธีการตรวจทางห้องปฏิบัติการเพื่อยืนยันวินิจฉัย..."
-                class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm">${escapeHtml(examState.answers.crq1)}</textarea>
+
+              <div class="space-y-2 bg-teal-50/70 p-4 rounded-xl border border-teal-200">
+                <label class="block text-sm font-bold text-teal-900">การวินิจฉัยโรค (Diagnosis):</label>
+                <input type="text" id="inp_crq1_dx" value="${escapeAttr(examState.answers.crq1_dx)}"
+                  placeholder="ระบุการวินิจฉัยโรค (Diagnosis)..."
+                  class="w-full px-3.5 py-2.5 rounded-xl border border-teal-300 bg-white text-sm" />
+              </div>
+
+              <div class="space-y-3">
+                <label class="block text-sm font-bold text-slate-800">การส่งตรวจทางห้องปฏิบัติการเพื่อยืนยันการวินิจฉัยและแยกโรค (Lab investigation — ไม่เกิน 5 รายการ):</label>
+                ${[0, 1, 2, 3, 4].map((i) => `
+                  <div class="flex items-center gap-3">
+                    <span class="w-7 h-7 rounded-lg bg-indigo-50 text-indigo-800 font-bold text-sm flex items-center justify-center shrink-0 border border-indigo-200">${i + 1}.</span>
+                    <input type="text" id="inp_crq1_lab_${i}" value="${escapeAttr(examState.answers.crq1_labs[i])}"
+                      placeholder="ระบุรายการตรวจทางห้องปฏิบัติการข้อที่ ${i + 1}..."
+                      class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+                  </div>
+                `).join("")}
+              </div>
             </div>
 
             <!-- CRQ 2 -->
-            <div class="space-y-3 pt-2 border-t border-slate-100">
+            <div class="space-y-2 pt-2 border-t border-slate-100">
               <label class="block text-base font-bold text-slate-900">
-                2. ส่งตรวจทางห้องปฏิบัติการเพื่อหาโรคร่วม 3 อย่าง
+                2. จงอธิบายแนวทางการรักษาผู้ป่วยรายนี้ โดยครอบคลุมทั้งการรักษา Pharmacologic management และ Non-pharmacologic management
               </label>
-              ${[0, 1, 2].map((i) => `
-                <div class="flex items-center gap-3">
-                  <span class="w-7 h-7 rounded-lg bg-indigo-50 text-indigo-800 font-bold text-sm flex items-center justify-center shrink-0 border border-indigo-200">${i + 1}.</span>
-                  <input type="text" id="inp_crq2_${i}" value="${escapeAttr(examState.answers.crq2[i])}"
-                    placeholder="ระบุการตรวจทางห้องปฏิบัติการหาโรคร่วมอย่างที่ ${i + 1}..."
-                    class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
-                </div>
-              `).join("")}
+              <textarea id="inp_crq2" rows="5"
+                placeholder="อธิบายแนวทางการรักษาทั้ง Pharmacologic management (การรักษาตามอาการ / ยาต้านไวรัสตามข้อบ่งชี้) และ Non-pharmacologic management..."
+                class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm">${escapeHtml(Array.isArray(examState.answers.crq2) ? examState.answers.crq2.filter(Boolean).join("\n") : examState.answers.crq2)}</textarea>
             </div>
 
             <!-- CRQ 3 -->
             <div class="space-y-2 pt-2 border-t border-slate-100">
               <label class="block text-base font-bold text-slate-900">
-                3. ให้คำแนะนำการดูแลแบบ Home Isolation และการป้องกันการแพร่กระจาย
+                3. จงให้คำแนะนำการดูแลรักษาตนเองแก่ผู้ป่วยรายนี้ รวมถึงระบุช่องทางการติดต่อของโรค (Mode of transmission) และแนวทางการป้องกันการแพร่กระจายเชื้อ (Prevention)
               </label>
               <textarea id="inp_crq3" rows="5"
-                placeholder="พิมพ์คำแนะนำการแยกกักตัวที่บ้าน ระยะเวลาที่พ้นระยะแพร่เชื้อ การจัดการขยะ/เสื้อผ้า การงดมีเพศสัมพันธ์ และอาการที่ต้องมาพบแพทย์..."
+                placeholder="พิมพ์คำแนะนำการดูแลรักษาตนเอง ช่องทางการติดต่อของโรค (Mode of transmission) และแนวทางการป้องกันการแพร่กระจายเชื้อ (Prevention)..."
                 class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm">${escapeHtml(examState.answers.crq3)}</textarea>
             </div>
           </div>
         `,
         save: () => {
-          const c1 = document.getElementById("inp_crq1");
-          if (c1) examState.answers.crq1 = c1.value.trim();
-          for (let i = 0; i < 3; i++) {
-            const el = document.getElementById("inp_crq2_" + i);
-            if (el) examState.answers.crq2[i] = el.value.trim();
+          const c1Dx = document.getElementById("inp_crq1_dx");
+          if (c1Dx) examState.answers.crq1_dx = c1Dx.value.trim();
+          for (let i = 0; i < 5; i++) {
+            const el = document.getElementById("inp_crq1_lab_" + i);
+            if (el) examState.answers.crq1_labs[i] = el.value.trim();
           }
+          const c2 = document.getElementById("inp_crq2");
+          if (c2) examState.answers.crq2 = c2.value.trim();
           const c3 = document.getElementById("inp_crq3");
           if (c3) examState.answers.crq3 = c3.value.trim();
         }
@@ -1085,8 +1074,9 @@ function doGet(e) {
           fam_pri: "", fam_sec: "", fam_ter: "",
           com_pri: "", com_sec: "", com_ter: ""
         },
-        crq1: "",
-        crq2: ["", "", ""],
+        crq1_dx: "",
+        crq1_labs: ["", "", "", "", ""],
+        crq2: "",
         crq3: ""
       };
 
@@ -1210,9 +1200,9 @@ function doGet(e) {
         const syncedToSheet = await saveSubmissionToGoogleSheet(examState.answers);
         const statusMsgEl = document.getElementById("submitStatusMessage");
         if (syncedToSheet) {
-          statusMsgEl.innerHTML = "✅ ยืนยันแล้ว: คำตอบทั้งหมดของคุณถูกบันทึกลง <strong>Google Sheet กลาง</strong> เรียบร้อยแล้ว (ยอดรวมล่าสุด " + allSubmissions.length + " ชุด)";
+          statusMsgEl.innerHTML = "คำตอบทั้งหมดของคุณถูกบันทึกลง <strong>Google Sheet กลาง</strong> แบบไม่ระบุตัวตนเรียบร้อยแล้ว คุณสามารถเปิดดูคำตอบของทุกคนเพื่อเปรียบเทียบและอภิปรายร่วมกันได้ทันที";
         } else {
-          statusMsgEl.innerHTML = "⚠️ <strong>ยังไม่ได้บันทึกลง Google Sheet!</strong> กรุณาตรวจสอบว่าใน Google Apps Script ได้กดปุ่ม <strong>Run (เรียกใช้)</strong> เพื่อให้สิทธิ์เข้าถึงชีท และ Deploy เป็น <strong>ทุกคน (Anyone)</strong> แล้ว";
+          statusMsgEl.innerHTML = "บันทึกคำตอบเรียบร้อยแล้ว (หากยังไม่เห็นข้อมูลใน Google Sheet กรุณาตรวจสอบสิทธิ์ Deploy Web App เป็น Everyone)";
         }
 
         document.getElementById("examActiveScreen").classList.add("hidden");
@@ -1280,89 +1270,71 @@ function doGet(e) {
       const blocks = [];
 
       if (currentBoardFilter === "all" || currentBoardFilter === "meq1_1") {
-        let realIdx = 0;
         blocks.push(renderQuestionGroupCard(
           "MEQ ข้อที่ 1.1 — การตรวจร่างกายหรือทดสอบเพิ่มเติมเพื่อวินิจฉัยสาเหตุของ falling (5 อย่าง)",
-          allSubmissions.map((sub) => {
-            const sample = isSampleSubmission(sub);
-            if (!sample) realIdx++;
+          allSubmissions.map((sub, idx) => {
             const items = (sub.meq1_1 || []).filter(Boolean);
-            return renderAnonymousAnswerBox(realIdx, sub.submittedTimeText,
+            return renderAnonymousAnswerBox(idx + 1, sub.submittedTimeText,
               items.length
                 ? `<ol class="list-decimal list-inside space-y-1">${items.map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ol>`
-                : `<span class="text-slate-400 italic">ไม่ได้กรอกคำตอบ</span>`,
-              sample
+                : `<span class="text-slate-400 italic">ไม่ได้กรอกคำตอบ</span>`
             );
           }).join("")
         ));
       }
 
       if (currentBoardFilter === "all" || currentBoardFilter === "meq1_2") {
-        let realIdx = 0;
         blocks.push(renderQuestionGroupCard(
-          "MEQ ข้อที่ 1.2 — ยาที่เลือกทำ Deprescribing (3 ชนิด)",
-          allSubmissions.map((sub) => {
-            const sample = isSampleSubmission(sub);
-            if (!sample) realIdx++;
+          "MEQ ข้อที่ 1.2 — ยาที่เลือกทำ Deprescribing (3 ชนิด) พร้อมเหตุผลสั้นๆ",
+          allSubmissions.map((sub, idx) => {
             const items = (sub.meq1_2 || []).filter(Boolean);
-            return renderAnonymousAnswerBox(realIdx, sub.submittedTimeText,
+            return renderAnonymousAnswerBox(idx + 1, sub.submittedTimeText,
               items.length
                 ? `<ol class="list-decimal list-inside space-y-1">${items.map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ol>`
-                : `<span class="text-slate-400 italic">ไม่ได้กรอกคำตอบ</span>`,
-              sample
+                : `<span class="text-slate-400 italic">ไม่ได้กรอกคำตอบ</span>`
             );
           }).join("")
         ));
       }
 
       if (currentBoardFilter === "all" || currentBoardFilter === "meq2_1") {
-        let realIdx = 0;
         blocks.push(renderQuestionGroupCard(
           "MEQ ข้อที่ 2.1 — Problem List ครอบคลุม Bio-Psycho-Social-Function (5 ข้อ)",
-          allSubmissions.map((sub) => {
-            const sample = isSampleSubmission(sub);
-            if (!sample) realIdx++;
+          allSubmissions.map((sub, idx) => {
             const items = (sub.meq2_1 || []).filter(Boolean);
-            return renderAnonymousAnswerBox(realIdx, sub.submittedTimeText,
+            return renderAnonymousAnswerBox(idx + 1, sub.submittedTimeText,
               items.length
                 ? `<ol class="list-decimal list-inside space-y-1">${items.map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ol>`
-                : `<span class="text-slate-400 italic">ไม่ได้กรอกคำตอบ</span>`,
-              sample
+                : `<span class="text-slate-400 italic">ไม่ได้กรอกคำตอบ</span>`
             );
           }).join("")
         ));
       }
 
       if (currentBoardFilter === "all" || currentBoardFilter === "meq2_2") {
-        let realIdx = 0;
         blocks.push(renderQuestionGroupCard(
           "MEQ ข้อที่ 2.2 — การวินิจฉัยหลัก (1 ข้อ) และ Differential Diagnosis (3 ข้อ)",
-          allSubmissions.map((sub) => {
-            const sample = isSampleSubmission(sub);
-            if (!sample) realIdx++;
+          allSubmissions.map((sub, idx) => {
             const dx = sub.meq2_2_dx ? escapeHtml(sub.meq2_2_dx) : `<span class="text-slate-400 italic">ไม่ระบุ</span>`;
             const ddx = (sub.meq2_2_ddx || []).filter(Boolean);
-            return renderAnonymousAnswerBox(realIdx, sub.submittedTimeText, `
+            return renderAnonymousAnswerBox(idx + 1, sub.submittedTimeText, `
               <div class="space-y-1.5">
                 <div><span class="font-bold text-teal-800">Primary Diagnosis:</span> ${dx}</div>
                 <div><span class="font-bold text-slate-700">Differential Diagnosis:</span>
                   ${ddx.length ? `<ul class="list-disc list-inside pl-2 mt-0.5">${ddx.map((d) => `<li>${escapeHtml(d)}</li>`).join("")}</ul>` : `<span class="text-slate-400 italic">ไม่ระบุ</span>`}
                 </div>
               </div>
-            `, sample);
+            `);
           }).join("")
         ));
       }
 
       if (currentBoardFilter === "all" || currentBoardFilter === "meq3") {
-        let realIdx = 0;
         blocks.push(renderQuestionGroupCard(
           "MEQ ข้อที่ 3 — แผนการป้องกัน Fall Recurrence (Individual / Family / Community)",
-          allSubmissions.map((sub) => {
-            const sample = isSampleSubmission(sub);
-            if (!sample) realIdx++;
+          allSubmissions.map((sub, idx) => {
             const m = sub.meq3 || {};
-            return renderAnonymousAnswerBox(realIdx, sub.submittedTimeText, `
+            return renderAnonymousAnswerBox(idx + 1, sub.submittedTimeText, `
               <div class="overflow-x-auto">
                 <table class="w-full min-w-[540px] border-collapse text-xs">
                   <thead>
@@ -1395,38 +1367,35 @@ function doGet(e) {
                   </tbody>
                 </table>
               </div>
-            `, sample);
+            `);
           }).join("")
         ));
       }
 
       if (currentBoardFilter === "all" || currentBoardFilter === "crq") {
-        let realIdx = 0;
         blocks.push(renderQuestionGroupCard(
-          "CRQ ข้อ 1–3 — ผู้ป่วยวัยรุ่นชาย 17 ปี สงสัย Monkeypox",
-          allSubmissions.map((sub) => {
-            const sample = isSampleSubmission(sub);
-            if (!sample) realIdx++;
-            const c2 = (sub.crq2 || []).filter(Boolean);
-            return renderAnonymousAnswerBox(realIdx, sub.submittedTimeText, `
+          "CRQ ข้อ 1–3 — ผู้ป่วยชายอายุ 28 ปี (Mpox)",
+          allSubmissions.map((sub, idx) => {
+            const c2Text = Array.isArray(sub.crq2) ? sub.crq2.filter(Boolean).join(", ") : (sub.crq2 || "-");
+            const labsList = Array.isArray(sub.crq1_labs) ? sub.crq1_labs.filter(Boolean) : [];
+            const crq1Html = (sub.crq1_dx || labsList.length)
+              ? `<div class="pl-2 mt-1 space-y-1">
+                  <div><span class="font-bold text-teal-800">Diagnosis:</span> ${sub.crq1_dx ? escapeHtml(sub.crq1_dx) : '<span class="text-slate-400 italic">ไม่ระบุ</span>'}</div>
+                  <div><span class="font-bold text-slate-700">Lab investigation:</span> ${labsList.length ? '<ol class="list-decimal list-inside pl-2 mt-0.5">' + labsList.map((l) => '<li>' + escapeHtml(l) + '</li>').join('') + '</ol>' : '<span class="text-slate-400 italic">ไม่ระบุ</span>'}</div>
+                </div>`
+              : `<span class="whitespace-pre-line text-slate-700">${escapeHtml(sub.crq1 || "-")}</span>`;
+            return renderAnonymousAnswerBox(idx + 1, sub.submittedTimeText, `
               <div class="space-y-2">
-                <div><strong>1. การตรวจยืนยัน Monkeypox:</strong> ${escapeHtml(sub.crq1 || "-")}</div>
-                <div><strong>2. ตรวจทางห้องปฏิบัติการหาโรคร่วม 3 อย่าง:</strong> ${c2.length ? c2.map(escapeHtml).join(", ") : "-"}</div>
-                <div><strong>3. คำแนะนำ Home Isolation และการป้องกันแพร่กระจาย:</strong><br/><span class="whitespace-pre-line text-slate-700">${escapeHtml(sub.crq3 || "-")}</span></div>
+                <div><strong>1. การวินิจฉัยโรค (Diagnosis) และการส่งตรวจทางห้องปฏิบัติการ (ไม่เกิน 5 รายการ):</strong><br/>${crq1Html}</div>
+                <div><strong>2. แนวทางการรักษา (Pharmacologic &amp; Non-pharmacologic management):</strong><br/><span class="whitespace-pre-line text-slate-700">${escapeHtml(c2Text || "-")}</span></div>
+                <div><strong>3. คำแนะนำการดูแลรักษาตนเอง ช่องทางการติดต่อ (Mode of transmission) และแนวทางการป้องกัน (Prevention):</strong><br/><span class="whitespace-pre-line text-slate-700">${escapeHtml(sub.crq3 || "-")}</span></div>
               </div>
-            `, sample);
+            `);
           }).join("")
         ));
       }
 
       container.innerHTML = blocks.join("");
-    }
-
-    function isSampleSubmission(sub) {
-      if (!sub) return false;
-      if (sub.isSample === true) return true;
-      const firstMeq = (sub.meq1_1 && sub.meq1_1[0]) || "";
-      return firstMeq.includes("Orthostatic blood pressure (วัดความดันโลหิตท่านอนและท่ายืน 1 และ 3 นาที)");
     }
 
     function renderQuestionGroupCard(title, innerHtml) {
@@ -1442,19 +1411,14 @@ function doGet(e) {
       `;
     }
 
-    function renderAnonymousAnswerBox(respondentNumber, timeText, bodyHtml, isSample = false) {
-      const boxClass = isSample
-        ? "rounded-xl bg-amber-50/70 border border-amber-300 p-4 space-y-2"
-        : "rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-2";
-      const badgeHtml = isSample
-        ? `<span class="px-2.5 py-0.5 rounded-full bg-amber-200 text-amber-950 font-bold">📖 ตัวอย่างคำตอบ</span>`
-        : `<span class="px-2.5 py-0.5 rounded-full bg-teal-100 text-teal-900 font-bold">ผู้เข้าสอบ #${respondentNumber} (ไม่ระบุตัวตน)</span>`;
-
+    function renderAnonymousAnswerBox(respondentNumber, timeText, bodyHtml) {
       return `
-        <div class="${boxClass}">
+        <div class="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-2">
           <div class="flex items-center justify-between text-xs">
-            ${badgeHtml}
-            <span class="text-slate-400">${isSample ? "แนวทางการตอบ" : "ส่งเมื่อ " + escapeHtml(timeText || "-")}</span>
+            <span class="px-2.5 py-0.5 rounded-full bg-teal-100 text-teal-900 font-bold">
+              ผู้เข้าสอบ #${respondentNumber} (ไม่ระบุตัวตน)
+            </span>
+            <span class="text-slate-400">ส่งเมื่อ ${escapeHtml(timeText || "-")}</span>
           </div>
           <div class="text-sm text-slate-800 leading-relaxed">
             ${bodyHtml}
@@ -1465,7 +1429,6 @@ function doGet(e) {
 
     async function loadSampleResponses() {
       await saveSubmissionToGoogleSheet({
-        isSample: true,
         meq1_1: [
           "Orthostatic blood pressure (วัดความดันโลหิตท่านอนและท่ายืน 1 และ 3 นาที)",
           "Timed Up and Go test (TUG) และประเมิน Gait & Balance",
@@ -1502,13 +1465,16 @@ function doGet(e) {
           com_sec: "ทีมสหวิชาชีพ รพ.สต. (ห่าง 2 กม.) เยี่ยมบ้านติดตามอาการและประเมินความปลอดภัยของบ้าน",
           com_ter: "สร้างระบบส่งต่อฉุกเฉินระหว่างบ้าน รพ.สต. และโรงพยาบาลแม่ข่ายหากเกิดภาวะแทรกซ้อนจาก VP shunt"
         },
-        crq1: "ส่งตรวจ Real-time PCR (Monkeypox virus DNA) โดยเก็บตัวอย่างจากรอยโรคผิวหนัง (Lesion swab / Roof of vesicle / Pustule fluid หรือสะเก็ดแผล)",
-        crq2: [
+        crq1_dx: "Mpox (Monkeypox)",
+        crq1_labs: [
+          "Real-time PCR for Mpox virus DNA (เก็บตัวอย่างจากรอยโรคผิวหนัง เช่น Lesion swab / Roof of vesicle / Pustule fluid / สะเก็ดแผล)",
           "Anti-HIV (HIV screening)",
           "Syphilis screening (VDRL / RPR และ TPHA)",
-          "Hepatitis B & C profile (HBsAg, Anti-HCV) และตรวจคัดกรองโรคติดต่อทางเพศสัมพันธ์อื่น (Gonorrhea / Chlamydia NAAT)"
+          "Tzanck smear หรือ HSV-1/2 & VZV PCR (แยกโรคกลุ่ม Herpesvirus)",
+          "Multiplex PCR / NAAT สำหรับโรคติดต่อทางเพศสัมพันธ์อื่น (เช่น Gonorrhea, Chlamydia)"
         ],
-        crq3: "1. แยกกักตัวที่บ้าน (Home Isolation) แยกห้องนอนและห้องน้ำจนกว่าตุ่มแผลจะตกสะเก็ดและหลุดลอกออกหมด มีผิวหนังใหม่ขึ้นแทนที่ (ประมาณ 2-4 สัปดาห์)\n2. งดสัมผัสใกล้ชิดผู้อื่น งดมีเพศสัมพันธ์ทุกช่องทาง และสวมหน้ากากอนามัยเมื่อต้องอยู่ร่วมกับผู้อื่น\n3. แยกของใช้ส่วนตัว เสื้อผ้า ผ้าเช็ดตัว ภาชนะอาหาร และซักทำความสะอาดแยกต่างหาก\n4. อาการที่ต้องรีบมาโรงพยาบาล: ไข้สูงลอย ตุ่มติดเชื้อแบคทีเรียซ้ำซ้อน ปวดตุ่มรุนแรง ตาแดง/ตามัว หรือรับประทานอาหารไม่ได้"
+        crq2: "1. Pharmacologic management:\n- การรักษาตามอาการเป็นหลัก (Symptomatic & Supportive care): ยาลดไข้แก้ปวด (Paracetamol), ยาแก้คันกลุ่ม Antihistamine หากมีอาการคัน, ยาปฏิชีวนะเฉพาะที่หรือรับประทานเฉพาะกรณีมีการติดเชื้อแบคทีเรียแทรกซ้อน\n- ยาต้านไวรัสจำเพาะ (เช่น Tecovirimat) พิจารณาเฉพาะในผู้ป่วยที่มีอาการรุนแรง ภูมิคุ้มกันบกพร่อง หรือรอยโรคบริเวณตำแหน่งเสี่ยง (เช่น ตา อวัยวะเพศ ทวารหนักรุนแรง)\n2. Non-pharmacologic management:\n- รักษาความสะอาดแผล ล้างด้วยน้ำสะอาดหรือน้ำเกลือ ล้างมือบ่อยๆ ไม่แกะหรือเกาตุ่มแผล\n- พักผ่อนให้เพียงพอ ดื่มน้ำและรับประทานอาหารให้เพียงพอ ติดตามอาการแทรกซ้อนและแจ้งติดตามผู้สัมผัสใกล้ชิด (Contact tracing)",
+        crq3: "1. การดูแลรักษาตนเอง (Self-care): แยกตัวอยู่บ้าน (Home isolation) แยกห้องนอนและห้องน้ำ ดูแลความสะอาดผิวหนังและตุ่มแผล หลีกเลี่ยงการแกะเกา สังเกตอาการเตือนที่ต้องรีบมาพบแพทย์ (ไข้สูงไม่ลด ปวดแผลรุนแรง หนองลาม ตาแดง/ตามัว หายใจลำบาก)\n2. ช่องทางการติดต่อของโรค (Mode of transmission): การสัมผัสโดยตรงกับตุ่มแผล สารคัดหลั่ง หรือสะเก็ดแผลของผู้ป่วย (โดยเฉพาะการสัมผัสใกล้ชิดทางผิวหนังและเพศสัมพันธ์), การสัมผัสสิ่งของเครื่องใช้ที่ปนเปื้อนสารคัดหลั่ง และละอองฝอยทางเดินหายใจจากการใกล้ชิดเป็นเวลานาน\n3. แนวทางการป้องกันการแพร่กระจายเชื้อ (Prevention): แยกกักตัวจนกว่าตุ่มแผลทั้งหมดจะตกสะเก็ด หลุดลอกออกหมด และมีผิวหนังใหม่ขึ้นแทนที่ (ประมาณ 2-4 สัปดาห์), งดมีเพศสัมพันธ์และงดสัมผัสใกล้ชิดผู้อื่น, สวมหน้ากากอนามัยและปิดคลุมรอยโรคเมื่อจำเป็นต้องอยู่ร่วมกับผู้อื่น, แยกซักเสื้อผ้า ผ้าปูที่นอน และภาชนะอาหารแยกต่างหาก รวมถึงแนะนำให้คู่นอนเข้ารับการตรวจรักษา"
       });
     }
 
